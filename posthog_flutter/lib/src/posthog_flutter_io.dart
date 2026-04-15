@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'util/platform_io_stub.dart'
-    if (dart.library.io) 'util/platform_io_real.dart';
+if (dart.library.io) 'util/platform_io_real.dart';
 
 import 'package:flutter/services.dart';
 
@@ -38,12 +38,11 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
 
   /// Applies the beforeSend callbacks to an event in order.
   /// Returns the possibly modified event, or null if any callback drops it.
-  Future<PostHogEvent?> _runBeforeSend(
-    String eventName,
-    Map<String, Object>? properties, {
-    Map<String, Object>? userProperties,
-    Map<String, Object>? userPropertiesSetOnce,
-  }) async {
+  Future<PostHogEvent?> _runBeforeSend(String eventName,
+      Map<String, Object>? properties, {
+        Map<String, Object>? userProperties,
+        Map<String, Object>? userPropertiesSetOnce,
+      }) async {
     var event = PostHogEvent(
       event: eventName,
       properties: properties,
@@ -64,10 +63,8 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
   /// Applies a single beforeSend callback safely.
   /// Returns null if event should be dropped, otherwise returns the (possibly modified) event.
   /// Handles both synchronous and asynchronous callbacks via FutureOr.
-  Future<PostHogEvent?> _applyBeforeSendCallback(
-    BeforeSendCallback callback,
-    PostHogEvent event,
-  ) async {
+  Future<PostHogEvent?> _applyBeforeSendCallback(BeforeSendCallback callback,
+      PostHogEvent event,) async {
     try {
       final callbackResult = callback(event);
       if (callbackResult is Future<PostHogEvent?>) {
@@ -95,7 +92,8 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
         break;
       default:
         printIfDebug(
-          '[PostHog] ${call.method} not implemented in PosthogFlutterPlatformInterface',
+          '[PostHog] ${call
+              .method} not implemented in PosthogFlutterPlatformInterface',
         );
         return null;
     }
@@ -103,11 +101,6 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
 
   @override
   Future<void> showSurvey(Map<String, dynamic> survey) async {
-    if (!isSupportedPlatform()) {
-      printIfDebug('Cannot show survey: Platform is not supported');
-      return;
-    }
-
     final widget = PosthogFlutterPlatformInterface.instance;
     if (widget is! PosthogFlutterIO) {
       printIfDebug(
@@ -122,7 +115,7 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
     // This will work if the user has set up the PosthogObserver correctly in their app
     await SurveyService().showSurvey(
       displaySurvey,
-      (survey) async {
+          (survey) async {
         // onShown
         try {
           await _methodChannel.invokeMethod('surveyAction', {'type': 'shown'});
@@ -130,7 +123,7 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
           printIfDebug('Exception on surveyAction(shown): $exception');
         }
       },
-      (survey, index, response) async {
+          (survey, index, response) async {
         // onResponse
         int nextIndex = index;
         bool isSurveyCompleted = false;
@@ -153,7 +146,7 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
         );
         return nextQuestion;
       },
-      (survey) async {
+          (survey) async {
         // onClose
         try {
           await _methodChannel.invokeMethod('surveyAction', {'type': 'closed'});
@@ -296,9 +289,9 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
           ? PropertyNormalizer.normalize(extractedUserProperties)
           : null;
       final normalizedUserPropertiesSetOnce =
-          extractedUserPropertiesSetOnce != null
-              ? PropertyNormalizer.normalize(extractedUserPropertiesSetOnce)
-              : null;
+      extractedUserPropertiesSetOnce != null
+          ? PropertyNormalizer.normalize(extractedUserPropertiesSetOnce)
+          : null;
 
       await _methodChannel.invokeMethod('capture', {
         'eventName': processedEvent.event,
@@ -357,8 +350,8 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
     try {
       final normalizedProperties = processedEvent.properties?.isNotEmpty == true
           ? PropertyNormalizer.normalize(
-              processedEvent.properties!.cast<String, Object>(),
-            )
+        processedEvent.properties!.cast<String, Object>(),
+      )
           : null;
 
       await _methodChannel.invokeMethod('screen', {
@@ -641,7 +634,8 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
       );
       if (processedEvent == null) {
         printIfDebug(
-          '[PostHog] Exception event dropped by beforeSend: ${error.runtimeType}',
+          '[PostHog] Exception event dropped by beforeSend: ${error
+              .runtimeType}',
         );
         return;
       }
@@ -656,11 +650,13 @@ class PosthogFlutterIO extends PosthogFlutterPlatformInterface {
       }
 
       // Add timestamp from Flutter side (will be used and removed from native plugins)
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final timestamp = DateTime
+          .now()
+          .millisecondsSinceEpoch;
       final normalizedData = processedEvent.properties != null
           ? PropertyNormalizer.normalize(
-              processedEvent.properties!.cast<String, Object>(),
-            )
+        processedEvent.properties!.cast<String, Object>(),
+      )
           : <String, Object>{};
 
       await _methodChannel.invokeMethod('captureException', {
