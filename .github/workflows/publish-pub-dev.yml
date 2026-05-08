@@ -3,6 +3,9 @@ name: 'Publish to pub.dev'
 permissions:
   contents: write
 
+# pub.dev trusted publishing requires releases to run from GitHub tags.
+# Keep this tag-triggered workflow separate from the main release workflow; the
+# release workflow creates these tags from main after applying changesets.
 on:
   push:
     tags:
@@ -172,6 +175,7 @@ jobs:
           slack_channel_id: ${{ vars.SLACK_APPROVALS_CLIENT_LIBRARIES_CHANNEL_ID }}
           thread_ts: ${{ steps.slack-thread.outputs.thread_ts }}
           message: '🚀 `posthog_flutter@${{ steps.get-version.outputs.version }}` released successfully!'
+          emoji_reaction: "rocket"
 
       - name: Notify Slack - Failed
         if: needs.publish.result == 'failure'

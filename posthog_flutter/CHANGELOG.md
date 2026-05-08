@@ -1,5 +1,40 @@
 ## Next
 
+## 5.24.2
+
+### Patch Changes
+
+- 5c60fb5: Reinstall Flutter error autocapture handlers when re-enabling data collection.
+
+## 5.24.1
+
+### Patch Changes
+
+- 0d4ab6e: Prefer projectToken when configuring PostHog on Darwin platforms.
+
+## 5.24.0
+
+### Minor Changes
+
+- 4e3fa7b: Rename apiKey to projectToken with backward-compatible aliases
+
+## 5.23.3
+
+### Patch Changes
+
+- 04535db: Trim surrounding whitespace from API keys and host config before passing them to the native SDKs.
+
+## 5.23.2
+
+### Patch Changes
+
+- e9e94d1: Accept Map args in the web session recording start handler
+- b55480e: Avoid retaining raw RGBA bytes for session replay diffing
+- 4bbfb38: Reduce session replay frame callback overhead
+- 3bc8c50: Cancel in-flight session replay screenshot capture when stopping
+- 0bdb58c: Prevent overlapping session replay snapshot captures
+- d4dcbbe: Dispose native session replay resources on screenshot errors
+
 ## 5.23.1
 
 ### Patch Changes

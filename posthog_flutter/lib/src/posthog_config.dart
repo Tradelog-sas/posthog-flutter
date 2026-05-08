@@ -15,8 +15,23 @@ enum PostHogPersonProfiles { never, always, identifiedOnly }
 enum PostHogDataMode { wifi, cellular, any }
 
 class PostHogConfig {
-  final String apiKey;
-  var host = 'https://us.i.posthog.com';
+  static const _defaultHost = 'https://us.i.posthog.com';
+
+  /// Your PostHog project token.
+  ///
+  /// You can find it at:
+  /// https://us.posthog.com/settings/project-details#variables
+  ///
+  /// This field was formerly named [apiKey].
+  final String projectToken;
+
+  @Deprecated(
+      'Deprecated in favor of [projectToken]. This will be removed in the next major version.')
+  String get apiKey => projectToken;
+
+  String _host = _defaultHost;
+  String get host => _host;
+  set host(String value) => _host = _normalizeHost(value);
   var flushAt = 20;
   var maxQueueSize = 1000;
   var maxBatchSize = 50;
@@ -132,14 +147,21 @@ class PostHogConfig {
   // TODO: missing getAnonymousId, propertiesSanitizer, captureDeepLinks integrations
 
   PostHogConfig(
-    this.apiKey, {
+    String projectToken, {
     this.onFeatureFlags,
     List<BeforeSendCallback>? beforeSend,
-  }) : beforeSend = beforeSend ?? [];
+  })  : projectToken = projectToken.trim(),
+        beforeSend = beforeSend ?? [];
+
+  static String _normalizeHost(String host) {
+    final trimmedHost = host.trim();
+    return trimmedHost.isEmpty ? _defaultHost : trimmedHost;
+  }
 
   Map<String, dynamic> toMap() {
     return {
-      'apiKey': apiKey,
+      'projectToken': projectToken,
+      'apiKey': projectToken,
       'host': host,
       'flushAt': flushAt,
       'maxQueueSize': maxQueueSize,

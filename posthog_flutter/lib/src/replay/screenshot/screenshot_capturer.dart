@@ -12,7 +12,6 @@ import 'package:posthog_flutter/src/replay/mask/posthog_mask_controller.dart';
 import 'package:posthog_flutter/src/replay/native_communicator.dart';
 import 'package:posthog_flutter/src/replay/screenshot/snapshot_manager.dart';
 import 'package:posthog_flutter/src/replay/size_extension.dart';
-import 'package:posthog_flutter/src/replay/vendor/equality.dart';
 import 'package:posthog_flutter/src/util/logging.dart';
 
 class ImageInfo {
@@ -37,7 +36,12 @@ class ImageInfo {
 
 class ViewTreeSnapshotStatus {
   bool sentMetaEvent = false;
-  Uint8List? imageBytes;
+
+  /// Hash of the last captured raw RGBA image bytes.
+  /// We store only a hash instead of the full byte array to avoid
+  /// holding ~8MB+ of raw pixel data in memory permanently.
+  int? imageBytesHash;
+
   ViewTreeSnapshotStatus(this.sentMetaEvent);
 }
 
@@ -47,7 +51,13 @@ class ScreenshotCapturer {
   final _nativeCommunicator = NativeCommunicator();
   final _snapshotManager = SnapshotManager();
 
+  bool _cancelled = false;
+
   ScreenshotCapturer(this._config);
+
+  void cancel() {
+    _cancelled = true;
+  }
 
   double _getPixelRatio({
     int? width,
@@ -78,7 +88,27 @@ class ScreenshotCapturer {
     }
   }
 
+  /// Computes a hash of the full raw RGBA byte array for change detection.
+  /// This avoids retaining the full image bytes while still hashing every byte.
+  int _computeImageHash(Uint8List bytes) {
+    var hash = 0x811c9dc5; // FNV offset basis (32-bit)
+    final length = bytes.length;
+
+    // Always include the length in the hash.
+    hash ^= length;
+    hash = (hash * 0x01000193) & 0x7fffffff;
+
+    for (var i = 0; i < length; i++) {
+      hash ^= bytes[i];
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+
+    return hash;
+  }
+
   Future<ImageInfo?> captureScreenshot() {
+    _cancelled = false;
+
     final context = PostHogMaskController.instance.containerKey.currentContext;
     if (context == null) {
       return Future.value(null);
@@ -127,54 +157,105 @@ class ScreenshotCapturer {
       /// we firstly get current image (syncImage) and masks
       /// (postHogWidgetWrapperElements, elementsDataWidgets) synchronously and
       /// then executed the main process asynchronous
+      ui.Image? image;
+      ui.PictureRecorder? recorder;
+      ui.Picture? picture;
+      ui.Image? finalImage;
+
       Future(() async {
         final isSessionReplayActive =
             await _nativeCommunicator.isSessionReplayActive();
-
-        // wait the UI to settle
-        await SchedulerBinding.instance.endOfFrame;
-        final image = await syncImage;
-        if (!isSessionReplayActive || !image.isValidSize) {
-          _snapshotManager.clear();
-          image.dispose();
+        if (_cancelled) {
           completer.complete(null);
           return;
         }
 
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
+        // wait the UI to settle
+        await SchedulerBinding.instance.endOfFrame;
+        image = await syncImage;
+        final currentImage = image;
+        if (_cancelled) {
+          currentImage?.dispose();
+          image = null;
+          completer.complete(null);
+          return;
+        }
+
+        if (currentImage == null ||
+            !isSessionReplayActive ||
+            !currentImage.isValidSize) {
+          _snapshotManager.clear();
+          currentImage?.dispose();
+          image = null;
+          completer.complete(null);
+          return;
+        }
+
+        recorder = ui.PictureRecorder();
+        final currentRecorder = recorder;
+        if (currentRecorder == null) {
+          currentImage.dispose();
+          image = null;
+          completer.complete(null);
+          return;
+        }
+        final canvas = Canvas(currentRecorder);
 
         // using rawRgba for the diff check because it is faster than png encoding
         Uint8List? imageBytes = await _getImageBytes(
-          image,
+          currentImage,
           format: ui.ImageByteFormat.rawRgba,
         );
+        if (_cancelled) {
+          currentRecorder.endRecording().dispose();
+          recorder = null;
+          currentImage.dispose();
+          image = null;
+          completer.complete(null);
+          return;
+        }
+
         if (imageBytes == null || imageBytes.isEmpty) {
           printIfDebug(
             'Error: Failed to convert image byte data to Uint8List.',
           );
-          recorder.endRecording().dispose();
-          image.dispose();
+          currentRecorder.endRecording().dispose();
+          recorder = null;
+          currentImage.dispose();
+          image = null;
           completer.complete(null);
           return;
         }
 
-        if (const PHListEquality().equals(imageBytes, statusView.imageBytes)) {
+        final currentHash = _computeImageHash(imageBytes);
+        imageBytes = null;
+
+        if (currentHash == statusView.imageBytesHash) {
           printIfDebug(
             'Debug: Snapshot is the same as the last one, nothing changed, do nothing.',
           );
-          recorder.endRecording().dispose();
-          image.dispose();
+          currentRecorder.endRecording().dispose();
+          recorder = null;
+          currentImage.dispose();
+          image = null;
           completer.complete(null);
           return;
         }
 
-        statusView.imageBytes = imageBytes;
+        statusView.imageBytesHash = currentHash;
 
         try {
-          canvas.drawImage(image, Offset.zero, Paint());
+          canvas.drawImage(currentImage, Offset.zero, Paint());
         } finally {
-          image.dispose();
+          currentImage.dispose();
+          image = null;
+        }
+
+        if (_cancelled) {
+          currentRecorder.endRecording().dispose();
+          recorder = null;
+          completer.complete(null);
+          return;
         }
 
         if (replayConfig.maskAllTexts || replayConfig.maskAllImages) {
@@ -185,51 +266,6 @@ class ScreenshotCapturer {
               pixelRatio,
             );
           }
-
-          final picture = recorder.endRecording();
-
-          try {
-            final finalImage = await picture.toImage(
-              srcWidth.toInt(),
-              srcHeight.toInt(),
-            );
-
-            if (!finalImage.isValidSize) {
-              finalImage.dispose();
-              picture.dispose();
-              completer.complete(null);
-              return;
-            }
-
-            try {
-              final maskedImagePngBytes = await _getImageBytes(finalImage);
-              if (maskedImagePngBytes == null || maskedImagePngBytes.isEmpty) {
-                finalImage.dispose();
-                picture.dispose();
-                completer.complete(null);
-                return;
-              }
-
-              final imageInfo = ImageInfo(
-                viewId,
-                globalPosition.dx.toInt(),
-                globalPosition.dy.toInt(),
-                srcWidth.toInt(),
-                srcHeight.toInt(),
-                shouldSendMetaEvent,
-                maskedImagePngBytes,
-              );
-              _snapshotManager.updateStatus(
-                renderObject,
-                shouldSendMetaEvent: shouldSendMetaEvent,
-              );
-              completer.complete(imageInfo);
-            } finally {
-              finalImage.dispose();
-            }
-          } finally {
-            picture.dispose();
-          }
         } else {
           if (postHogWidgetWrapperElements != null &&
               postHogWidgetWrapperElements.isNotEmpty) {
@@ -239,53 +275,80 @@ class ScreenshotCapturer {
               pixelRatio,
             );
           }
+        }
 
-          final picture = recorder.endRecording();
+        picture = currentRecorder.endRecording();
+        recorder = null;
+
+        final currentPicture = picture;
+        if (currentPicture == null) {
+          completer.complete(null);
+          return;
+        }
+
+        try {
+          finalImage = await currentPicture.toImage(
+            srcWidth.toInt(),
+            srcHeight.toInt(),
+          );
+
+          final currentFinalImage = finalImage;
+          if (_cancelled) {
+            currentFinalImage?.dispose();
+            finalImage = null;
+            completer.complete(null);
+            return;
+          }
+
+          if (currentFinalImage == null || !currentFinalImage.isValidSize) {
+            currentFinalImage?.dispose();
+            finalImage = null;
+            completer.complete(null);
+            return;
+          }
 
           try {
-            final finalImage = await picture.toImage(
-              srcWidth.toInt(),
-              srcHeight.toInt(),
-            );
-
-            if (!finalImage.isValidSize) {
-              finalImage.dispose();
-              picture.dispose();
+            final pngBytes = await _getImageBytes(currentFinalImage);
+            if (_cancelled || pngBytes == null || pngBytes.isEmpty) {
               completer.complete(null);
               return;
             }
 
-            try {
-              final pngBytes = await _getImageBytes(finalImage);
-              if (pngBytes == null || pngBytes.isEmpty) {
-                finalImage.dispose();
-                picture.dispose();
-                completer.complete(null);
-                return;
-              }
-
-              final imageInfo = ImageInfo(
-                viewId,
-                globalPosition.dx.toInt(),
-                globalPosition.dy.toInt(),
-                srcWidth.toInt(),
-                srcHeight.toInt(),
-                shouldSendMetaEvent,
-                pngBytes,
-              );
-              _snapshotManager.updateStatus(
-                renderObject,
-                shouldSendMetaEvent: shouldSendMetaEvent,
-              );
-              completer.complete(imageInfo);
-            } finally {
-              finalImage.dispose();
-            }
+            final imageInfo = ImageInfo(
+              viewId,
+              globalPosition.dx.toInt(),
+              globalPosition.dy.toInt(),
+              srcWidth.toInt(),
+              srcHeight.toInt(),
+              shouldSendMetaEvent,
+              pngBytes,
+            );
+            _snapshotManager.updateStatus(
+              renderObject,
+              shouldSendMetaEvent: shouldSendMetaEvent,
+            );
+            completer.complete(imageInfo);
           } finally {
-            picture.dispose();
+            currentFinalImage.dispose();
+            finalImage = null;
           }
+        } finally {
+          currentPicture.dispose();
+          picture = null;
         }
       }).catchError((error) {
+        finalImage?.dispose();
+        finalImage = null;
+        picture?.dispose();
+        picture = null;
+        final currentRecorder = recorder;
+        if (currentRecorder != null) {
+          currentRecorder.endRecording().dispose();
+          recorder = null;
+        }
+        image?.dispose();
+        image = null;
+
         printIfDebug('Error capturing image: $error');
         if (!completer.isCompleted) {
           completer.complete(null);
